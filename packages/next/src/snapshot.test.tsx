@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import { describe, expect, it } from "vitest";
 import { RoutedApp, TEST_ROUTES, windowMarker } from "../test/fixtures";
 import { setLocation } from "../test/next-router";
@@ -35,10 +35,22 @@ function SegmentProbe() {
   );
 }
 
+/** State that lives inside the page, like a tab or a form would. */
+function Counter() {
+  const [count, setCount] = useState(0);
+
+  return (
+    <button onClick={() => setCount(count + 1)} type="button">
+      COUNT({count})
+    </button>
+  );
+}
+
 const pageFor = (href: string) => (
   <>
     <p>CONTENT({href})</p>
     <SegmentProbe />
+    <Counter />
   </>
 );
 
@@ -114,6 +126,35 @@ describe("each window's content survives a focus change", () => {
     expect(windowFor("/docs").getByText("SEGMENT(/docs)")).toBeTruthy();
     expect(windowFor("/github").getByText("CONTENT(/github)")).toBeTruthy();
     expect(windowFor("/github").getByText("SEGMENT(/github)")).toBeTruthy();
+  });
+});
+
+/**
+ * Freezing and thawing must swap the router context, not the tree around the
+ * content. If the frozen branch renders a different element than the live one,
+ * React treats it as a new subtree and remounts it, so every bit of state in the
+ * page (an open tab, a half-filled form) resets each time focus moves.
+ */
+describe("the page's state survives a focus change", () => {
+  it("keeps it in the window that lost focus", () => {
+    setLocation("/docs");
+    const { rerender } = render(tree("/docs"));
+
+    fireEvent.click(windowFor("/docs").getByText("COUNT(0)"));
+    navigate(rerender, "/github");
+
+    expect(windowFor("/docs").getByText("COUNT(1)")).toBeTruthy();
+  });
+
+  it("and still has it after coming back", () => {
+    setLocation("/docs");
+    const { rerender } = render(tree("/docs"));
+
+    fireEvent.click(windowFor("/docs").getByText("COUNT(0)"));
+    navigate(rerender, "/github");
+    navigate(rerender, "/docs");
+
+    expect(windowFor("/docs").getByText("COUNT(1)")).toBeTruthy();
   });
 });
 
