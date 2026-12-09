@@ -392,12 +392,18 @@ export function useWindowRoute() {
 
   // While it's the current route it stays live, so navigating inside the window
   // keeps working; frozen only once focus has moved to another window.
-  if (isCurrentRoute) return routeContent;
-  if (!snapshot) return null;
+  const shown = isCurrentRoute
+    ? { node: routeContent, layoutRouter }
+    : snapshot;
+  if (!shown) return null;
 
+  // Both branches render the same tree and only the context value changes.
+  // Returning the bare node while live and a wrapped one while frozen made
+  // React see a different element on every focus change, so it remounted the
+  // page and threw away its state (the open tab, the half-filled form).
   return (
-    <LayoutRouterContext value={snapshot.layoutRouter}>
-      {snapshot.node}
+    <LayoutRouterContext value={shown.layoutRouter}>
+      {shown.node}
     </LayoutRouterContext>
   );
 }
