@@ -17,8 +17,17 @@ import {
   useDesktop,
   useDesktopApp,
   useIsWindowKept,
+  useSetSnapPreview,
   useSetWindowName,
+  useSnapPreview,
 } from "./desktop";
+import {
+  DEFAULT_SNAP_THRESHOLD,
+  SNAP_ZONES,
+  type Snap,
+  snapRect,
+  snapZoneAt,
+} from "./snap";
 import { cn, mergeProps, type RenderProp, renderSlot } from "./utils";
 import {
   useWindowPresenceState,
@@ -90,6 +99,14 @@ const WINDOW_BODY_STYLE: React.CSSProperties = {
 };
 
 type WindowFrameContextType = {
+  /** Where the window is snapped, or `null` when it's free. */
+  snap: Snap | null;
+  /**
+   * Snaps the window, or frees it with `null`, back to the geometry it had
+   * before snapping. Going from one snap to another keeps that geometry.
+   */
+  snapTo: (snap: Snap | null) => void;
+  /** Same as `snap === "full"`. */
   isMaximized: boolean;
   toggleMaximize: () => void;
   /** The `WindowName` id, to hang the dialog's accessible name off. */
@@ -98,13 +115,17 @@ type WindowFrameContextType = {
 
 const WindowFrameContext = createContext<WindowFrameContextType | null>(null);
 
-const useWindowFrame = () => {
+/**
+ * The window's snap state, for anything inside a `Window`: a keyboard shortcut,
+ * a menu, a button that `WindowSnap` doesn't cover.
+ */
+export function useWindowFrame() {
   const context = useContext(WindowFrameContext);
 
   if (!context) throw new Error("useWindowFrame must be used within a Window");
 
   return context;
-};
+}
 
 export type WindowProps = {
   children: React.ReactNode;
@@ -131,6 +152,13 @@ export type WindowProps = {
    * ends up stuck to the cursor instead of returning to its saved position.
    */
   dragCancel?: string;
+  /**
+   * Where dragging the window against an edge snaps it: the left or right half
+   * of the desktop, or all of it from the top edge. `false` turns it off.
+   */
+  snapZones?: Snap[] | false;
+  /** How close to an edge, in px, the pointer has to get to snap. */
+  snapThreshold?: number;
   /**
    * Replaces the window's body, the `section` with the dialog role inside the
    * positioned box. It's the body and not the box because the box belongs to
@@ -211,7 +239,13 @@ function StaticWindowFrame({
   const titleId = useId();
 
   const frame = useMemo(
-    () => ({ isMaximized: false, toggleMaximize: () => {}, titleId }),
+    () => ({
+      snap: null,
+      snapTo: () => {},
+      isMaximized: false,
+      toggleMaximize: () => {},
+      titleId,
+    }),
     [titleId],
   );
 
@@ -277,6 +311,54 @@ function StaticWindowFrame({
   );
 }
 
+/** A snapped window and the geometry it goes back to when freed. */
+type Snapped = { snap: Snap; restoreRect: Rect };
+
+const desktopSize = (desktopEl: HTMLElement) => ({
+  width: desktopEl.clientWidth,
+  height: desktopEl.clientHeight,
+});
+
+function currentRect(rnd: Rnd | null): Rect | null {
+  const self = rnd?.getSelfElement();
+  if (!rnd || !self) return null;
+
+  const { x, y } = rnd.getDraggablePosition();
+  return { x, y, width: self.offsetWidth, height: self.offsetHeight };
+}
+
+function applyRect(rnd: Rnd, { x, y, width, height }: Rect) {
+  rnd.updateSize({ width, height });
+  rnd.updatePosition({ x, y });
+}
+
+/** Fits a geometry inside the desktop, which may have shrunk in the meantime. */
+function clampToDesktop(rect: Rect, desktopEl: HTMLElement): Rect {
+  const width = Math.min(rect.width, desktopEl.clientWidth);
+  const height = Math.min(rect.height, desktopEl.clientHeight);
+
+  return {
+    width,
+    height,
+    x: Math.min(Math.max(0, rect.x), desktopEl.clientWidth - width),
+    y: Math.min(Math.max(0, rect.y), desktopEl.clientHeight - height),
+  };
+}
+
+/** The pointer of a drag event, relative to the desktop's content box. */
+function pointerIn(desktopEl: HTMLElement, event: RndDragEvent) {
+  const point =
+    "touches" in event
+      ? (event.touches[0] ?? event.changedTouches[0])
+      : (event as MouseEvent);
+  const box = desktopEl.getBoundingClientRect();
+
+  return {
+    x: (point?.clientX ?? 0) - box.left - desktopEl.clientLeft,
+    y: (point?.clientY ?? 0) - box.top - desktopEl.clientTop,
+  };
+}
+
 function WindowFrame({
   children,
   desktopEl,
@@ -289,6 +371,8 @@ function WindowFrame({
   cascadeOffset = DEFAULT_CASCADE_OFFSET,
   closeOnEscape = true,
   dragCancel = "button, a, input, select, textarea",
+  snapZones = SNAP_ZONES,
+  snapThreshold = DEFAULT_SNAP_THRESHOLD,
   render,
   hidden,
   isExiting,
@@ -317,55 +401,48 @@ function WindowFrame({
   );
 
   const rndRef = useRef<Rnd>(null);
-  // Holds the geometry from before maximizing; `null` means "not maximized".
-  const [restoreRect, setRestoreRect] = useState<Rect | null>(null);
+  const [snapped, setSnapped] = useState<Snapped | null>(null);
 
-  const isMaximized = restoreRect !== null;
+  const snap = snapped?.snap ?? null;
+  const isMaximized = snap === "full";
 
-  const toggleMaximize = useCallback(() => {
-    const rnd = rndRef.current;
-    if (!rnd) return;
+  // `from` is where freeing the window goes back to. Without it, it's the
+  // geometry from before the current snap, or the current one if it's free.
+  const applySnap = useCallback(
+    (next: Snap | null, from?: Rect | null) => {
+      const rnd = rndRef.current;
+      if (!rnd) return;
 
-    if (restoreRect) {
-      // Re-clamped on restore: the desktop may have shrunk while the window was
-      // maximized, and the saved geometry wouldn't fit anymore.
-      const width = Math.min(restoreRect.width, desktopEl.clientWidth);
-      const height = Math.min(restoreRect.height, desktopEl.clientHeight);
+      if (next === null) {
+        if (snapped)
+          applyRect(rnd, clampToDesktop(snapped.restoreRect, desktopEl));
+        setSnapped(null);
+        return;
+      }
 
-      rnd.updateSize({ width, height });
-      rnd.updatePosition({
-        x: Math.min(Math.max(0, restoreRect.x), desktopEl.clientWidth - width),
-        y: Math.min(
-          Math.max(0, restoreRect.y),
-          desktopEl.clientHeight - height,
-        ),
-      });
-      setRestoreRect(null);
-      return;
-    }
+      const restoreRect = from ?? snapped?.restoreRect ?? currentRect(rnd);
+      if (!restoreRect) return;
 
-    const self = rnd.getSelfElement();
-    if (!self) return;
+      setSnapped({ snap: next, restoreRect });
+      applyRect(rnd, snapRect(next, desktopSize(desktopEl)));
+    },
+    [snapped, desktopEl],
+  );
 
-    const { x, y } = rnd.getDraggablePosition();
-    setRestoreRect({
-      x,
-      y,
-      width: self.offsetWidth,
-      height: self.offsetHeight,
-    });
+  const snapTo = useCallback(
+    (next: Snap | null) => applySnap(next),
+    [applySnap],
+  );
 
-    rnd.updatePosition({ x: 0, y: 0 });
-    rnd.updateSize({
-      width: desktopEl.clientWidth,
-      height: desktopEl.clientHeight,
-    });
-  }, [restoreRect, desktopEl]);
+  const toggleMaximize = useCallback(
+    () => applySnap(isMaximized ? null : "full"),
+    [applySnap, isMaximized],
+  );
 
-  // The observer must not resubscribe every time the maximized or hidden state
+  // The observer must not resubscribe every time the snap or hidden state
   // changes, so it reads them from refs.
-  const isMaximizedRef = useRef(isMaximized);
-  isMaximizedRef.current = isMaximized;
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
 
@@ -373,30 +450,19 @@ function WindowFrame({
   // viewport leaves windows bigger than the desktop or out of sight.
   const fitToDesktop = useCallback(() => {
     const rnd = rndRef.current;
-    const self = rnd?.getSelfElement();
     // A hidden (minimized) window is `display: none` and measures 0x0: fitting
     // it would shrink it down to `minWidth` x `minHeight`. It fits once it's
     // shown again instead.
-    if (!rnd || !self || hiddenRef.current) return;
+    const rect = currentRect(rnd);
+    if (!rnd || !rect || hiddenRef.current) return;
 
-    const maxWidth = desktopEl.clientWidth;
-    const maxHeight = desktopEl.clientHeight;
-
-    if (isMaximizedRef.current) {
-      rnd.updatePosition({ x: 0, y: 0 });
-      rnd.updateSize({ width: maxWidth, height: maxHeight });
+    // A snapped window follows the desktop: half of it stays half of it.
+    if (snapRef.current) {
+      applyRect(rnd, snapRect(snapRef.current, desktopSize(desktopEl)));
       return;
     }
 
-    const width = Math.min(self.offsetWidth, maxWidth);
-    const height = Math.min(self.offsetHeight, maxHeight);
-    const { x, y } = rnd.getDraggablePosition();
-
-    rnd.updateSize({ width, height });
-    rnd.updatePosition({
-      x: Math.min(Math.max(0, x), maxWidth - width),
-      y: Math.min(Math.max(0, y), maxHeight - height),
-    });
+    applyRect(rnd, clampToDesktop(rect, desktopEl));
   }, [desktopEl]);
 
   useEffect(() => {
@@ -413,12 +479,12 @@ function WindowFrame({
     if (!hidden) fitToDesktop();
   }, [hidden, fitToDesktop]);
 
-  // Dragging a maximized window restores it and hooks it to the cursor, keeping
+  // Dragging a snapped window frees it and hooks it to the cursor, keeping
   // the cursor over the same proportional point of the title bar.
   const restoreOnDrag = useCallback(
     (event: RndDragEvent) => {
       const rnd = rndRef.current;
-      if (!restoreRect || !rnd) return;
+      if (!snapped || !rnd) return;
 
       const self = rnd.getSelfElement();
       if (!self?.offsetWidth) return;
@@ -429,6 +495,7 @@ function WindowFrame({
       const grabX = pointerX - selfRect.left;
 
       const { x, y } = rnd.getDraggablePosition();
+      const { restoreRect } = snapped;
       const width = Math.min(restoreRect.width, desktopEl.clientWidth);
       const height = Math.min(restoreRect.height, desktopEl.clientHeight);
       const maxX = desktopEl.clientWidth - width;
@@ -437,21 +504,58 @@ function WindowFrame({
       // `updateSize` is an async setState, but react-rnd computes the drag
       // bounds by reading `offsetWidth` off the DOM the moment this handler
       // returns. Without writing the measurement straight to the node, the
-      // bounds would come out with the maximized size and the window wouldn't
+      // bounds would come out with the snapped size and the window wouldn't
       // move at all.
       self.style.width = `${width}px`;
       self.style.height = `${height}px`;
       rnd.updateSize({ width, height });
       rnd.updatePosition({ x: Math.min(Math.max(0, nextX), maxX), y });
 
-      setRestoreRect(null);
+      setSnapped(null);
     },
-    [restoreRect, desktopEl],
+    [snapped, desktopEl],
+  );
+
+  // What a drag remembers: where the window was before it started, to free it
+  // back there if the drag ends in a snap, and the snap on offer right now.
+  const dragStartRectRef = useRef<Rect | null>(null);
+  const snapCandidateRef = useRef<Snap | null>(null);
+  const setSnapPreview = useSetSnapPreview();
+
+  const offerSnap = (event: RndDragEvent) => {
+    const zones = snapZones === false ? [] : snapZones;
+    const candidate = snapZoneAt(
+      pointerIn(desktopEl, event),
+      desktopSize(desktopEl),
+      zones,
+      snapThreshold,
+    );
+
+    // Only crossing into or out of a zone updates the preview, not every move.
+    if (candidate === snapCandidateRef.current) return;
+
+    snapCandidateRef.current = candidate;
+    setSnapPreview(candidate ? { snap: candidate, windowId: id } : null);
+  };
+
+  const takeSnapCandidate = () => {
+    const candidate = snapCandidateRef.current;
+    if (candidate) setSnapPreview(null);
+    snapCandidateRef.current = null;
+    return candidate;
+  };
+
+  // A window that goes away mid drag mustn't leave its preview behind.
+  useEffect(
+    () => () => {
+      if (snapCandidateRef.current) setSnapPreview(null);
+    },
+    [setSnapPreview],
   );
 
   const frame = useMemo(
-    () => ({ isMaximized, toggleMaximize, titleId }),
-    [isMaximized, toggleMaximize, titleId],
+    () => ({ snap, snapTo, isMaximized, toggleMaximize, titleId }),
+    [snap, snapTo, isMaximized, toggleMaximize, titleId],
   );
 
   // Once closed the window leaves `openWindows` and its index drops to -1, so
@@ -469,6 +573,7 @@ function WindowFrame({
     "aria-modal": false,
     tabIndex: -1,
     "data-maximized": isMaximized ? "" : undefined,
+    "data-snap": snap ?? undefined,
     "data-state": isExiting ? "closed" : "open",
     // A window on its way out is just a picture of itself: no focus, no clicks.
     inert: isExiting || undefined,
@@ -510,9 +615,16 @@ function WindowFrame({
       onDragStart={(event) => {
         focusWindow(id);
         setInteracting(true);
+        dragStartRectRef.current =
+          snapped?.restoreRect ?? currentRect(rndRef.current);
         restoreOnDrag(event);
       }}
-      onDragStop={() => setInteracting(false)}
+      onDrag={offerSnap}
+      onDragStop={() => {
+        setInteracting(false);
+        const candidate = takeSnapCandidate();
+        if (candidate) applySnap(candidate, dragStartRectRef.current);
+      }}
     >
       {renderSlot(render, bodyProps, (finalProps) => (
         <section {...(finalProps as React.ComponentProps<"section">)} />
@@ -531,7 +643,7 @@ export function WindowHeader({
   children,
   ...props
 }: WindowHeaderProps) {
-  const { isMaximized } = useWindowFrame();
+  const { isMaximized, snap } = useWindowFrame();
 
   const elementProps = mergeProps(
     {
@@ -539,6 +651,7 @@ export function WindowHeader({
       // is dragged from. That's why it stays a class and not a data attribute.
       className: cn("window-drag-handle", className),
       "data-maximized": isMaximized ? "" : undefined,
+      "data-snap": snap ?? undefined,
       children,
     },
     props,
@@ -666,6 +779,92 @@ export function WindowExpand({
       {...props}
     />
   );
+}
+
+const SNAP_LABELS: Record<Snap, string> = {
+  left: "Snap window to the left",
+  right: "Snap window to the right",
+  full: "Maximize window",
+};
+
+export type WindowSnapProps = Omit<WindowActionProps, "aria-pressed"> & {
+  snap: Snap;
+};
+
+/**
+ * Snaps the window without dragging it, which is what makes snapping reachable
+ * from the keyboard. Pressing it again frees the window: it's a toggle, so it
+ * keeps one accessible name and reports the state with `aria-pressed`.
+ */
+export function WindowSnap({ snap, onClick, ...props }: WindowSnapProps) {
+  const { snap: current, snapTo } = useWindowFrame();
+  const isSnapped = current === snap;
+
+  return (
+    <WindowAction
+      aria-pressed={isSnapped}
+      aria-label={SNAP_LABELS[snap]}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) snapTo(isSnapped ? null : snap);
+      }}
+      {...props}
+    />
+  );
+}
+
+export type WindowSnapPreviewProps = React.ComponentProps<"div"> & {
+  render?: RenderProp<React.ComponentProps<"div">>;
+};
+
+/**
+ * Where a dragged window will land if it's dropped now. DayOS positions it and
+ * paints nothing, so without a `className` it's invisible.
+ *
+ * It goes inside `Desktop`, once, and stays mounted (`hidden` while there's no
+ * snap on offer) because its place in the DOM is what puts it below the dragged
+ * window: it takes that window's `z-index`, and being mounted before the
+ * windows it paints underneath it and over all the others.
+ */
+export function WindowSnapPreview({
+  render,
+  children,
+  ...props
+}: WindowSnapPreviewProps) {
+  const preview = useSnapPreview();
+  const { desktopEl, openWindows } = useDesktop();
+
+  const rect =
+    preview && desktopEl
+      ? snapRect(preview.snap, desktopSize(desktopEl))
+      : null;
+
+  const elementProps = mergeProps(
+    {
+      "aria-hidden": true,
+      hidden: !rect,
+      "data-snap": rect ? preview?.snap : undefined,
+      style: {
+        position: "absolute",
+        pointerEvents: "none",
+        ...(rect && preview
+          ? {
+              left: rect.x,
+              top: rect.y,
+              width: rect.width,
+              height: rect.height,
+              zIndex: openWindows.indexOf(preview.windowId) + 1,
+            }
+          : null),
+      } satisfies React.CSSProperties,
+      children,
+    },
+    props,
+  );
+
+  return renderSlot(render, elementProps, (finalProps) => (
+    <div {...(finalProps as React.ComponentProps<"div">)} />
+  ));
 }
 
 /**

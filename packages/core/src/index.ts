@@ -18,10 +18,12 @@ export {
   useDesktopApp,
   useOptionalDesktopApp,
 } from "./desktop";
+export { type Snap, snapRect } from "./snap";
 // Composition: anyone wrapping a DayOS component with `render` needs the type,
 // so it's part of the public API even though the rest of `utils` isn't.
 export type { RenderProp } from "./utils";
 export {
+  useWindowFrame,
   Window,
   WindowAction,
   type WindowActionProps,
@@ -38,6 +40,10 @@ export {
   WindowName,
   type WindowNameProps,
   type WindowProps,
+  WindowSnap,
+  WindowSnapPreview,
+  type WindowSnapPreviewProps,
+  type WindowSnapProps,
   windowRect,
 } from "./window";
 export { useWindowPresence, type WindowPresence } from "./window-presence";

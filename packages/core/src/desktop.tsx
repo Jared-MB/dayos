@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { Snap } from "./snap";
 import {
   mergeProps,
   type RenderProp,
@@ -102,6 +103,24 @@ const SetWindowNameContext = createContext<
 
 export const useSetWindowName = () => useContext(SetWindowNameContext);
 
+/**
+ * The snap a drag is offering right now, and the window being dragged. Internal
+ * like the rest: `WindowFrame` writes it and `WindowSnapPreview` paints it. The
+ * value and the setter live apart so a drag crossing into a zone only
+ * re-renders the preview, not every window that writes to it.
+ */
+export type SnapPreview = { snap: Snap; windowId: string };
+
+const SnapPreviewContext = createContext<SnapPreview | null>(null);
+
+export const useSnapPreview = () => useContext(SnapPreviewContext);
+
+const SetSnapPreviewContext = createContext<
+  (preview: SnapPreview | null) => void
+>(() => {});
+
+export const useSetSnapPreview = () => useContext(SetSnapPreviewContext);
+
 const withName = (
   names: Record<string, string>,
   id: string,
@@ -145,6 +164,7 @@ export function Desktop({
 }: DesktopProps) {
   const [desktopEl, setDesktopEl] = useState<HTMLDivElement | null>(null);
   const [isInteracting, setInteracting] = useState(false);
+  const [snapPreview, setSnapPreview] = useState<SnapPreview | null>(null);
 
   const [openWindows, setOpenWindows] = useControllableState<string[]>({
     value: openWindowsProp,
@@ -317,9 +337,13 @@ export function Desktop({
       <AppRegistryContext value={registerApp}>
         <KeptWindowsContext value={keptWindows}>
           <SetWindowNameContext value={setWindowName}>
-            {renderSlot(render, elementProps, (finalProps) => (
-              <div {...(finalProps as React.ComponentProps<"div">)} />
-            ))}
+            <SnapPreviewContext value={snapPreview}>
+              <SetSnapPreviewContext value={setSnapPreview}>
+                {renderSlot(render, elementProps, (finalProps) => (
+                  <div {...(finalProps as React.ComponentProps<"div">)} />
+                ))}
+              </SetSnapPreviewContext>
+            </SnapPreviewContext>
           </SetWindowNameContext>
         </KeptWindowsContext>
       </AppRegistryContext>
