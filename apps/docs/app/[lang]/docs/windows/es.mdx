@@ -134,6 +134,54 @@ O con Tailwind, en la propia cabecera:
 <WindowHeader className="data-maximized:bg-red-500">
 ```
 
+### Acomodar a los bordes
+
+Arrastrar una ventana contra el borde izquierdo o derecho del escritorio la
+acomoda a esa mitad, y contra el borde superior la maximiza: una ventana
+maximizada es solo una ventana acomodada en `"full"`. Se guía por el puntero y no
+por la ventana, porque la ventana se frena en el borde y el puntero sigue.
+Arrastrar una ventana acomodada la libera con su tamaño anterior, y pasar de un
+lado a otro conserva la geometría de antes del primero.
+
+`snapZones` elige qué zonas ofrece el arrastre, y `snapThreshold` a cuántos px
+del borde tiene que llegar el puntero:
+
+```tsx
+<Window snapZones={["left", "right"]} snapThreshold={16}>
+<Window snapZones={false}> {/* sin acomodar */}
+```
+
+Mientras está acomodada, la ventana y su cabecera llevan `data-snap` con la zona
+(`left`, `right` o `full`), y `data-maximized` sigue presente cuando es `full`.
+
+#### La vista previa
+
+`WindowSnapPreview` marca dónde va a caer la ventana si se suelta ahora. DayOS la
+posiciona y no pinta nada, así que dale un `className`. Va una sola vez, como
+primer hijo del escritorio: toma el `z-index` de la ventana que se arrastra, y
+estar antes que las ventanas en el DOM es lo que la deja debajo de esa ventana y
+encima de todas las demás. Queda montada, con `hidden` mientras no hay zona.
+
+```tsx
+<Desktop>
+  <WindowSnapPreview className="rounded-lg bg-black/10" />
+  {/* apps */}
+</Desktop>
+```
+
+#### Sin arrastrar
+
+`WindowSnap` acomoda la ventana desde un botón, que es lo que lo hace alcanzable
+con el teclado; pulsarlo de nuevo la libera. Para un atajo o un menú,
+`useWindowFrame()` da `snap` y `snapTo` dentro de cualquier `Window`:
+
+```tsx
+<WindowSnap snap="left" />
+
+const { snap, snapTo } = useWindowFrame();
+snapTo("right"); // snapTo(null) la libera
+```
+
 ## Mantener el estado mientras está cerrada
 
 Cerrar una ventana desmonta su subárbol, y todo lo que hay dentro se va: la

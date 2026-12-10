@@ -128,6 +128,54 @@ how you square off a rounded header:
 }
 ```
 
+### Snapping to the edges
+
+Dragging a window against the left or right edge of the desktop snaps it to
+that half, and against the top edge maximizes it: a maximized window is just a
+window snapped to `"full"`. It goes by the pointer, not by the window, since the
+window stops at the edge while the pointer keeps going. Dragging a snapped
+window off frees it back to its size, and going from one snap to another keeps
+the geometry from before the first.
+
+`snapZones` picks which snaps a drag offers, and `snapThreshold` how close to an
+edge, in px, the pointer has to get:
+
+```tsx
+<Window snapZones={["left", "right"]} snapThreshold={16}>
+<Window snapZones={false}> {/* no snapping */}
+```
+
+While snapped, the window and its header carry `data-snap` with the snap
+(`left`, `right` or `full`), and still `data-maximized` when it's `full`.
+
+#### The preview
+
+`WindowSnapPreview` marks where the window will land if it's dropped now. DayOS
+positions it and paints nothing, so give it a `className`. It goes once, as the
+desktop's first child: it takes the dragged window's `z-index`, and coming
+before the windows in the DOM is what puts it under that window and over all the
+others. It stays mounted, `hidden` while there's no snap on offer.
+
+```tsx
+<Desktop>
+  <WindowSnapPreview className="rounded-lg bg-black/10" />
+  {/* apps */}
+</Desktop>
+```
+
+#### Without dragging
+
+`WindowSnap` snaps the window from a button, which is what makes it reachable
+from the keyboard; pressing it again frees the window. For a shortcut or a menu,
+`useWindowFrame()` gives `snap` and `snapTo`, inside any `Window`:
+
+```tsx
+<WindowSnap snap="left" />
+
+const { snap, snapTo } = useWindowFrame();
+snapTo("right"); // snapTo(null) frees it
+```
+
 ## Keeping state while closed
 
 Closing a window unmounts its subtree, and everything in it goes: scroll
