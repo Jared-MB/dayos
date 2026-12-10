@@ -1,7 +1,7 @@
 # @dayos/core
 
-A desktop with draggable windows for React: icons, windows you can move, resize
-and maximize, and a focus stack.
+A desktop with draggable windows for React: icons, windows you can move, resize,
+maximize and snap to the edges, and a focus stack.
 
 React only — no dependency on Next or on any router. It brings no styles of its
 own: the only CSS it sets is structural (the desktop is `relative` +
@@ -39,6 +39,8 @@ import {
 
 Double click on an icon opens its window (<kbd>Enter</kbd> and <kbd>Space</kbd>
 work too). Drag the `WindowHeader` to move the window, its edges to resize it.
+Drag it against the left or right edge of the desktop to snap it to that half,
+or against the top edge to maximize it.
 
 ## Components
 
@@ -52,8 +54,11 @@ work too). Drag the `WindowHeader` to move the window, its edges to resize it.
 | `WindowContent` | The scrollable body. |
 | `WindowActions`, `WindowAction` | The control group and a generic button. |
 | `WindowExpand`, `WindowClose` | Maximize/restore and close. |
+| `WindowSnap` | Snaps the window to a half or to the whole desktop, and back. |
+| `WindowSnapPreview` | Where a dragged window will land. Once, first inside `Desktop`. |
 
-Hooks: `useDesktop`, `useDesktopApp`, `useOptionalDesktopApp`.
+Hooks: `useDesktop`, `useDesktopApp`, `useOptionalDesktopApp`,
+`useWindowFrame` (`snap`, `snapTo`, `isMaximized`, `toggleMaximize`).
 
 ## Composition
 
