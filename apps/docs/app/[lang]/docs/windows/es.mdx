@@ -48,8 +48,17 @@ la pantalla.
 />
 ```
 
-Ambos van en píxeles y son solo los valores iniciales; pasar un
-`defaultPosition` saca a la ventana de la cascada por defecto.
+Ambos son solo los valores iniciales; pasar un `defaultPosition` saca a la
+ventana de la cascada por defecto.
+
+`defaultSize` acepta píxeles o un porcentaje del escritorio, y puedes omitir
+cualquiera de los dos lados: el que falte vale el 70% del escritorio.
+
+```tsx
+<Window defaultSize={{ width: "50%", height: "80%" }} />
+<Window defaultSize={{ width: 520, height: "60%" }} />
+<Window defaultSize={{ width: 520 }} /> {/* height: 70% del escritorio */}
+```
 
 ```tsx
 <Window cascadeOffset={48} minWidth={320} minHeight={200} />

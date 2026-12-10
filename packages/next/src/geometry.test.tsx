@@ -1,4 +1,4 @@
-import { windowRect } from "@dayos/core";
+import { type WindowSize, windowRect } from "@dayos/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { RoutedApp, TEST_ROUTES } from "../test/fixtures";
@@ -29,7 +29,7 @@ const resolveCss = (value: string, container: number) => {
   return Number.parseFloat(value);
 };
 
-const tree = (props?: { defaultSize?: { width: number; height: number } }) => {
+const tree = (props?: { defaultSize?: WindowSize }) => {
   setLocation("/github");
 
   return (
@@ -42,9 +42,7 @@ const tree = (props?: { defaultSize?: { width: number; height: number } }) => {
 };
 
 /** The static frame's geometry, already resolved to px against the desktop. */
-function staticGeometry(props?: {
-  defaultSize?: { width: number; height: number };
-}) {
+function staticGeometry(props?: { defaultSize?: WindowSize }) {
   const html = renderToStaticMarkup(tree(props));
   // Anchored on `data-window` and not on classes: DayOS emits none, and
   // whatever the consumer brings is none of this test's business.
@@ -76,7 +74,7 @@ function staticGeometry(props?: {
 }
 
 describe("the server frame lands where the real window will sit", () => {
-  const rect = (defaultSize?: { width: number; height: number }) =>
+  const rect = (defaultSize?: WindowSize) =>
     windowRect({
       desktopWidth: DESKTOP.width,
       desktopHeight: DESKTOP.height,
@@ -91,6 +89,27 @@ describe("the server frame lands where the real window will sit", () => {
     const defaultSize = { width: 760, height: 540 };
 
     expect(staticGeometry({ defaultSize })).toEqual(rect(defaultSize));
+  });
+
+  it("with a defaultSize in percentages", () => {
+    const defaultSize: WindowSize = { width: "50%", height: "40%" };
+
+    expect(staticGeometry({ defaultSize })).toEqual(rect(defaultSize));
+  });
+
+  it("with a defaultSize mixing px and percentages", () => {
+    const defaultSize: WindowSize = { width: 600, height: "60%" };
+
+    expect(staticGeometry({ defaultSize })).toEqual(rect(defaultSize));
+  });
+
+  it("with only one side of defaultSize", () => {
+    expect(staticGeometry({ defaultSize: { width: 600 } })).toEqual(
+      rect({ width: 600 }),
+    );
+    expect(staticGeometry({ defaultSize: { height: "50%" } })).toEqual(
+      rect({ height: "50%" }),
+    );
   });
 
   // Pins the value on top of the match: without this, two equally broken

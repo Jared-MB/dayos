@@ -153,11 +153,12 @@ hydration render.
   </Prop>
   <Prop
     name="defaultSize"
-    type="{ width: number; height: number }"
+    type="WindowSize"
     default="70% of the desktop"
   >
-    Initial size in pixels, clamped to the desktop. Read once, when the window
-    first mounts.
+    Initial size, clamped to the desktop. Each side is pixels (`520`) or a
+    percentage of the desktop (`"50%"`), and either can be left out to fall
+    back to 70%. Read once, when the window first mounts.
   </Prop>
   <Prop
     name="defaultPosition"
@@ -423,7 +424,7 @@ rather than read it back.
 function windowRect(options: {
   desktopWidth: number;
   desktopHeight: number;
-  defaultSize?: { width: number; height: number };
+  defaultSize?: WindowSize; // { width?: number | `${number}%`; height?: number | `${number}%` }
   defaultPosition?: { x: number; y: number };
   cascadeStep?: number;    // default 0
   cascadeOffset?: number;  // default 32

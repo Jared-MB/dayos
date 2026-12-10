@@ -51,9 +51,18 @@ wraps around when it reaches the edge instead of marching off screen.
 />
 ```
 
-Both are in pixels, both are initial values only, and a `defaultPosition` opts
-out of the cascade — the window goes exactly where you said. A size larger than
-the desktop is clamped to it.
+Both are initial values only, and a `defaultPosition` opts out of the cascade —
+the window goes exactly where you said. A size larger than the desktop is
+clamped to it.
+
+`defaultSize` takes pixels or a percentage of the desktop, and either side can
+be left out: the missing one falls back to 70% of the desktop.
+
+```tsx
+<Window defaultSize={{ width: "50%", height: "80%" }} />
+<Window defaultSize={{ width: 520, height: "60%" }} />
+<Window defaultSize={{ width: 520 }} /> {/* height: 70% of the desktop */}
+```
 
 ```tsx
 <Window cascadeOffset={48} minWidth={320} minHeight={200} />

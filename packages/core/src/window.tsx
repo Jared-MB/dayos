@@ -39,6 +39,40 @@ const DEFAULT_SIZE_RATIO = 0.7;
 
 type Rect = { x: number; y: number; width: number; height: number };
 
+/** A window dimension: px as a number, or a percentage of the desktop. */
+export type WindowLength = number | `${number}%`;
+
+/**
+ * The initial size of a window. Each side is optional: the one left out
+ * defaults to 70% of the desktop.
+ */
+export type WindowSize = { width?: WindowLength; height?: WindowLength };
+
+const DEFAULT_LENGTH: WindowLength = `${DEFAULT_SIZE_RATIO * 100}%`;
+
+/** A percentage's ratio: `"50%"` → `0.5`. */
+const percentRatio = (length: `${number}%`) => Number.parseFloat(length) / 100;
+
+/** A length in px against the desktop side it's relative to. */
+function resolveLength(length: WindowLength = DEFAULT_LENGTH, desktop: number) {
+  return typeof length === "number" ? length : desktop * percentRatio(length);
+}
+
+/**
+ * A length and its centered offset in CSS, for the static frame. Same math as
+ * `windowRect`: a percentage centers with a percentage, px with `calc`.
+ */
+function cssLength(length: WindowLength = DEFAULT_LENGTH) {
+  if (typeof length === "number")
+    return { size: length, center: `calc(50% - ${length / 2}px)` };
+
+  const ratio = percentRatio(length);
+  // Rounded because the raw float comes out as `15.000000000000002%` in the
+  // DOM. Capped at 100% like `windowRect` caps the size at the desktop.
+  const margin = ((1 - Math.min(ratio, 1)) / 2) * 100;
+  return { size: length, center: `${Number(margin.toFixed(4))}%` };
+}
+
 /**
  * Where a freshly opened window goes, in px. It's the only initial-position
  * math there is: `StaticWindowFrame` expresses it in CSS because the server
@@ -55,17 +89,17 @@ export function windowRect({
 }: {
   desktopWidth: number;
   desktopHeight: number;
-  defaultSize?: { width: number; height: number };
+  defaultSize?: WindowSize;
   defaultPosition?: { x: number; y: number };
   cascadeStep?: number;
   cascadeOffset?: number;
 }): Rect {
   const width = Math.min(
-    defaultSize?.width ?? desktopWidth * DEFAULT_SIZE_RATIO,
+    resolveLength(defaultSize?.width, desktopWidth),
     desktopWidth,
   );
   const height = Math.min(
-    defaultSize?.height ?? desktopHeight * DEFAULT_SIZE_RATIO,
+    resolveLength(defaultSize?.height, desktopHeight),
     desktopHeight,
   );
 
@@ -131,8 +165,11 @@ export type WindowProps = {
   children: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
-  /** Initial size in px. Defaults to 70% of the desktop. */
-  defaultSize?: { width: number; height: number };
+  /**
+   * Initial size, in px or as a percentage of the desktop (`"50%"`). Either
+   * side can be left out: it defaults to 70% of the desktop.
+   */
+  defaultSize?: WindowSize;
   /** Initial position in px. Defaults to centered, cascading per window. */
   defaultPosition?: { x: number; y: number };
   minWidth?: number;
@@ -250,27 +287,16 @@ function StaticWindowFrame({
   );
 
   // `calc(50% - half)` centers a px size against a percentage container, which
-  // is exactly the math `WindowFrame` does with `clientWidth`. Rounded because
-  // the raw float comes out as `15.000000000000002%` in the DOM.
-  const margin = `${Number((((1 - DEFAULT_SIZE_RATIO) / 2) * 100).toFixed(4))}%`;
+  // is exactly the math `WindowFrame` does with `clientWidth`.
+  const width = cssLength(defaultSize?.width);
+  const height = cssLength(defaultSize?.height);
 
-  const geometry: React.CSSProperties = defaultSize
-    ? {
-        width: defaultSize.width,
-        height: defaultSize.height,
-        left: defaultPosition
-          ? defaultPosition.x
-          : `calc(50% - ${defaultSize.width / 2}px)`,
-        top: defaultPosition
-          ? defaultPosition.y
-          : `calc(50% - ${defaultSize.height / 2}px)`,
-      }
-    : {
-        width: `${DEFAULT_SIZE_RATIO * 100}%`,
-        height: `${DEFAULT_SIZE_RATIO * 100}%`,
-        left: defaultPosition ? defaultPosition.x : margin,
-        top: defaultPosition ? defaultPosition.y : margin,
-      };
+  const geometry: React.CSSProperties = {
+    width: width.size,
+    height: height.size,
+    left: defaultPosition ? defaultPosition.x : width.center,
+    top: defaultPosition ? defaultPosition.y : height.center,
+  };
 
   return (
     <div

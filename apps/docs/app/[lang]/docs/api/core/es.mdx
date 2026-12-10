@@ -156,11 +156,13 @@ servidor y el de hidratación.
   </Prop>
   <Prop
     name="defaultSize"
-    type="{ width: number; height: number }"
+    type="WindowSize"
     default="70% del escritorio"
   >
-    Tamaño inicial en píxeles, acotado al escritorio. Se lee una sola vez, cuando
-    la ventana se monta por primera vez.
+    Tamaño inicial, acotado al escritorio. Cada lado va en píxeles (`520`) o en
+    porcentaje del escritorio (`"50%"`), y puedes omitir cualquiera para que
+    valga el 70%. Se lee una sola vez, cuando la ventana se monta por primera
+    vez.
   </Prop>
   <Prop
     name="defaultPosition"
@@ -428,7 +430,7 @@ en lugar de leerla después.
 function windowRect(options: {
   desktopWidth: number;
   desktopHeight: number;
-  defaultSize?: { width: number; height: number };
+  defaultSize?: WindowSize; // { width?: number | `${number}%`; height?: number | `${number}%` }
   defaultPosition?: { x: number; y: number };
   cascadeStep?: number;    // default 0
   cascadeOffset?: number;  // default 32
