@@ -191,6 +191,37 @@ const { snap, snapTo } = useWindowFrame();
 snapTo("right"); // snapTo(null) la libera
 ```
 
+## Modo apilado
+
+En un teléfono, las ventanas que flotan, se arrastran y se redimensionan
+estorban. `stackBelow` en el `Desktop` las apila por debajo de un tamaño de
+viewport, en px: cada ventana cubre el escritorio, como las apps de un teléfono,
+y no se arrastra, no se redimensiona ni se acomoda a los bordes. Un número es un
+ancho; `{ width, height }` también apila un teléfono en horizontal. Basta con
+cualquiera de los dos.
+
+```tsx
+<Desktop stackBelow={768}>
+<Desktop stackBelow={{ width: 768, height: 512 }}>
+```
+
+La ventana que viene del servidor ya cubre la pantalla del teléfono en el primer
+paint: DayOS manda el único CSS que eso necesita, acotado a su escritorio.
+Cuando el viewport deja de apilar — un teléfono que se gira, un navegador que se
+agranda — cada ventana vuelve a donde estaba.
+
+Lo que es cuestión de gusto queda de tu lado: ocultar `WindowExpand` o
+`WindowMinimize`, quitar las esquinas redondeadas, la cuadrícula de la pantalla
+de inicio. `useDesktop().isStacked` dice si está apilado ahora mismo; en el
+servidor siempre es `false`, así que para estilos que tienen que estar bien en el
+primer paint usa el mismo tamaño en tu CSS:
+
+```css
+@media (max-width: 767.98px) {
+  .window-header { border-radius: 0; }
+}
+```
+
 ## Mantener el estado mientras está cerrada
 
 Cerrar una ventana desmonta su subárbol, y todo lo que hay dentro se va: la

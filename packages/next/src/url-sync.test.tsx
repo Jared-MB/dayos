@@ -1,8 +1,13 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { RoutedApp, TEST_ROUTES, windowMarker } from "../test/fixtures";
-import { lastReplacedUrl, routerState, setLocation } from "../test/next-router";
+import {
+  lastReplacedUrl,
+  popTo,
+  routerState,
+  setLocation,
+} from "../test/next-router";
 import { RoutedDesktop, WindowRouteProvider } from "./index";
 
 const mount = () =>
@@ -162,5 +167,29 @@ describe("the initial load doesn't navigate", () => {
     mount();
 
     expect(routerState.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the history opens the window of the URL it lands on", () => {
+  // Closing the last window sends the URL to `exitHref`, and the desktop
+  // remembers it wrote that URL so it doesn't reopen anything there. That
+  // memory used to outlive the navigation: coming back to `exitHref` with the
+  // history later looked like the desktop's own doing, and the URL changed
+  // with the same window still in front.
+  it("even to a URL the desktop navigated to earlier", async () => {
+    const user = userEvent.setup();
+    setLocation("/github");
+    mount();
+
+    await user.click(screen.getByRole("button", { name: "close /github" }));
+    expect(lastReplacedUrl()).toBe("/");
+
+    act(() => routerState.push("/docs"));
+    expect(screen.getByText(windowMarker("/docs"))).toBeTruthy();
+
+    act(() => popTo("/"));
+
+    expect(screen.getByText(windowMarker("/"))).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
   });
 });

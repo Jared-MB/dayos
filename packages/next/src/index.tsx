@@ -3,6 +3,8 @@
 import {
   Desktop,
   type DesktopProps,
+  type StackBelow,
+  stackMediaQuery,
   useDesktop,
   useOptionalDesktopApp,
 } from "@dayos/core";
@@ -15,10 +17,12 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { planStackedHistoryMove } from "./stack-history";
 
 /**
  * The current route's content, so the window it belongs to can render it inside
@@ -169,6 +173,24 @@ const findRoute = (routes: readonly string[], pathname: string) =>
 const currentUrl = () =>
   window.location.pathname + window.location.search + window.location.hash;
 
+/**
+ * Asked of `matchMedia` and not of `useDesktop().isStacked`: that one is
+ * `false` while hydrating, and the home screen has to be decided right then,
+ * before the first paint.
+ */
+const viewportStacks = (stackBelow: StackBelow | undefined) =>
+  stackBelow !== undefined &&
+  window.matchMedia(stackMediaQuery(stackBelow)).matches;
+
+/**
+ * Hides the home screen's window in the server HTML of a stacked phone. The
+ * server rendered it open because the URL is its route, and only CSS can keep
+ * it off screen until React closes it. `[data-window]` is the static frame
+ * alone: once mounted, the window is shown or not by the state.
+ */
+const homeScreenCss = (stackBelow: StackBelow, exitWindow: string) =>
+  `@media ${stackMediaQuery(stackBelow)}{[data-window][data-window-id="${exitWindow.replace(/["\\]/g, "\\$&")}"]{display:none!important}}`;
+
 export function WindowRouteProvider({
   content,
   routes,
@@ -213,7 +235,11 @@ export type RoutedDesktopProps = Omit<
   DesktopProps,
   "openWindows" | "defaultOpenWindows" | "onOpenWindowsChange"
 > & {
-  /** Where the URL goes when no window is left open. */
+  /**
+   * Where the URL goes when no window is left open. Stacked (`stackBelow`),
+   * it's the home screen: landing on it opens nothing, and going back to it
+   * closes every app.
+   */
   exitHref?: string;
 };
 
@@ -226,6 +252,7 @@ export type RoutedDesktopProps = Omit<
 export function RoutedDesktop({
   children,
   exitHref = "/",
+  stackBelow,
   ...props
 }: RoutedDesktopProps) {
   const { routes, openWindows, setOpenWindows } = useWindowRoutes();
@@ -289,13 +316,23 @@ export function RoutedDesktop({
     }
   }, [openWindows, activeWindowId, activeHref, exitHref, router]);
 
+  const exitWindow = findRoute(routes, exitHref);
+
   return (
     <Desktop
       {...props}
+      stackBelow={stackBelow}
       onOpenWindowsChange={setOpenWindows}
       openWindows={openWindows}
     >
-      <RouteWindowOpener selfNavigatedTo={selfNavigatedTo} />
+      {stackBelow !== undefined && exitWindow && (
+        <style>{homeScreenCss(stackBelow, exitWindow)}</style>
+      )}
+      <RouteWindowOpener
+        selfNavigatedTo={selfNavigatedTo}
+        stackBelow={stackBelow}
+        exitWindow={exitWindow}
+      />
       {children}
     </Desktop>
   );
@@ -322,21 +359,81 @@ export function RoutedDesktop({
  */
 function RouteWindowOpener({
   selfNavigatedTo,
+  stackBelow,
+  exitWindow,
 }: {
   selfNavigatedTo: React.RefObject<string | null>;
+  stackBelow: StackBelow | undefined;
+  exitWindow: string | undefined;
 }) {
   const { routes } = useWindowRoutes();
-  const { openWindow } = useDesktop();
+  const { openWindows, openWindow, closeWindow } = useDesktop();
   const pathname = usePathname();
 
   const href = findRoute(routes, pathname);
 
+  // Read by the listener below, which mustn't resubscribe on every change.
+  const openWindowsRef = useRef(openWindows);
+  openWindowsRef.current = openWindows;
+
+  // The window of the URL the visitor landed on, until they leave it.
+  const landedOn = useRef(href);
+
+  // The pathname of the last history move, until the effect below sees it.
+  const poppedTo = useRef<string | null>(null);
+
+  // Stacked, landing on the home screen's URL shows the home screen: the window
+  // the server rendered for it closes before the first paint.
+  useLayoutEffect(() => {
+    if (!exitWindow || !viewportStacks(stackBelow)) return;
+    if (openWindowsRef.current.includes(exitWindow)) closeWindow(exitWindow);
+  }, [exitWindow, stackBelow, closeWindow]);
+
+  // Stacked, the history is the stack of apps. Handled on `popstate` itself
+  // and not when the pathname changes: going back to the same URL changes
+  // nothing for Next, but it's still the gesture closing the app in front.
   useEffect(() => {
-    if (!href) return;
-    if (selfNavigatedTo.current === currentUrl()) return;
+    const onPopState = () => {
+      poppedTo.current = window.location.pathname;
+      if (!viewportStacks(stackBelow)) return;
+
+      const { close, open } = planStackedHistoryMove({
+        stack: openWindowsRef.current,
+        target: findRoute(routes, window.location.pathname),
+        exitWindow,
+      });
+
+      for (const id of close) closeWindow(id);
+      if (open) openWindow(open);
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [routes, stackBelow, exitWindow, openWindow, closeWindow]);
+
+  useEffect(() => {
+    const isLanding = landedOn.current === href;
+    if (!isLanding) landedOn.current = undefined;
+
+    // Consumed once, whatever happens next: a leftover would make the visitor
+    // returning to that URL later look like the desktop, and nothing would open.
+    const isSelfNavigation = selfNavigatedTo.current === currentUrl();
+    selfNavigatedTo.current = null;
+
+    const isHistoryMove = poppedTo.current === window.location.pathname;
+    poppedTo.current = null;
+
+    if (!href || isSelfNavigation) return;
+
+    if (viewportStacks(stackBelow)) {
+      // The `popstate` listener already did what the move called for.
+      if (isHistoryMove) return;
+      // The home screen, which the layout effect above already cleared.
+      if (isLanding && href === exitWindow) return;
+    }
 
     openWindow(href);
-  }, [href, openWindow, selfNavigatedTo]);
+  }, [href, openWindow, selfNavigatedTo, stackBelow, exitWindow]);
 
   return null;
 }

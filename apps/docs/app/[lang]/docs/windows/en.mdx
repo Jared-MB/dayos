@@ -185,6 +185,36 @@ const { snap, snapTo } = useWindowFrame();
 snapTo("right"); // snapTo(null) frees it
 ```
 
+## Stacked layout
+
+On a phone, windows that float, drag and resize get in the way. `stackBelow`
+on the `Desktop` stacks them below a viewport size, in px: each window covers
+the desktop, the way apps do on a phone, and can't be dragged, resized or
+snapped. A number is a width; `{ width, height }` also stacks a phone held
+sideways. Either one is enough.
+
+```tsx
+<Desktop stackBelow={768}>
+<Desktop stackBelow={{ width: 768, height: 512 }}>
+```
+
+The window rendered on the server already covers a phone's screen on the first
+paint: DayOS ships the one bit of CSS that needs, scoped to its desktop. When the
+viewport stops stacking — a phone turned sideways, a browser made wider — each
+window goes back to where it was.
+
+What the layout leaves to you is everything that's a matter of taste: hiding
+`WindowExpand` or `WindowMinimize`, squaring off corners, the home screen's
+grid. `useDesktop().isStacked` says whether it's stacked right now; it's always
+`false` on the server, so for styles that must be right on the first paint, use
+the same size in your CSS:
+
+```css
+@media (max-width: 767.98px) {
+  .window-header { border-radius: 0; }
+}
+```
+
 ## Keeping state while closed
 
 Closing a window unmounts its subtree, and everything in it goes: scroll

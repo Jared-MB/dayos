@@ -19,6 +19,7 @@ export {
   useOptionalDesktopApp,
 } from "./desktop";
 export { type Snap, snapRect } from "./snap";
+export { type StackBelow, stackMediaQuery } from "./stack";
 // Composition: anyone wrapping a DayOS component with `render` needs the type,
 // so it's part of the public API even though the rest of `utils` isn't.
 export type { RenderProp } from "./utils";

@@ -98,6 +98,10 @@ A window's `href` **is** its `DesktopApp` id — one identity, declared once.
 plus `exitHref` (default `"/"`) — where the URL goes when the last window
 closes.
 
+With `stackBelow` (see `@dayos/core`), `exitHref` is the home screen of a phone:
+landing on it opens nothing, and the back gesture closes the app in front. Make
+the icons links so opening an app leaves somewhere to go back to.
+
 ## Dynamic routes
 
 A route segment written `:like-this` matches anything, and the window is

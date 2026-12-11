@@ -169,6 +169,19 @@ The URL goes to `exitHref`, which defaults to `"/"`:
 <RoutedDesktop exitHref="/welcome" />
 ```
 
+### On a stacked desktop
+
+With `stackBelow`, `exitHref` is the home screen and the history is the stack of
+apps, the way the system's back gesture works on a phone:
+
+- Landing on `exitHref` opens nothing, not even the window whose route it is.
+  Any other URL opens its window, so a shared link still lands on its app.
+- Going back closes the app in front and shows the one underneath, or the home
+  screen. Going forward opens it again.
+
+The back gesture only has somewhere to go if opening an app pushed a URL, so on
+a stacked desktop the icons should be links (`render={<Link href={href} />}`).
+
 ## Windows without routes
 
 Not every app has to be routed. A `DesktopApp` with an id that no route claims —

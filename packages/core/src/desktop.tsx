@@ -12,6 +12,12 @@ import {
 } from "react";
 import type { Snap } from "./snap";
 import {
+  type StackBelow,
+  stackedWindowCss,
+  stackMediaQuery,
+  useMediaQuery,
+} from "./stack";
+import {
   mergeProps,
   type RenderProp,
   renderSlot,
@@ -57,6 +63,11 @@ type DesktopContextType = {
   /** Some window is being dragged or resized right now. */
   isInteracting: boolean;
   setInteracting: (interacting: boolean) => void;
+  /**
+   * The viewport is below `stackBelow`: every window covers the desktop and
+   * can't be dragged, resized or snapped. Always `false` on the server.
+   */
+  isStacked: boolean;
 };
 
 const DesktopContext = createContext<DesktopContextType | null>(null);
@@ -142,6 +153,12 @@ export type DesktopProps = Omit<React.ComponentProps<"div">, "children"> & {
   openWindows?: string[];
   defaultOpenWindows?: string[];
   onOpenWindowsChange?: (openWindows: string[]) => void;
+  /**
+   * Below this viewport size, in px, windows stack: each one covers the
+   * desktop, the way apps do on a phone. A number is a width; `{ width,
+   * height }` also stacks a phone held sideways.
+   */
+  stackBelow?: StackBelow;
   render?: RenderProp<React.ComponentProps<"div">>;
 };
 
@@ -158,11 +175,16 @@ export function Desktop({
   openWindows: openWindowsProp,
   defaultOpenWindows,
   onOpenWindowsChange,
+  stackBelow,
   render,
   ref,
   ...props
 }: DesktopProps) {
   const [desktopEl, setDesktopEl] = useState<HTMLDivElement | null>(null);
+  const stackQuery =
+    stackBelow === undefined ? undefined : stackMediaQuery(stackBelow);
+  const isStacked = useMediaQuery(stackQuery);
+  const stackScope = useId();
   const [isInteracting, setInteracting] = useState(false);
   const [snapPreview, setSnapPreview] = useState<SnapPreview | null>(null);
 
@@ -253,6 +275,7 @@ export function Desktop({
       focusWindow,
       isInteracting,
       setInteracting,
+      isStacked,
     }),
     [
       desktopEl,
@@ -263,6 +286,7 @@ export function Desktop({
       closeWindow,
       focusWindow,
       isInteracting,
+      isStacked,
     ],
   );
 
@@ -327,7 +351,15 @@ export function Desktop({
       //
       //   [&[data-interacting]_iframe]:pointer-events-none
       "data-interacting": isInteracting ? "" : undefined,
-      children,
+      "data-dayos-desktop": stackQuery ? stackScope : undefined,
+      children: (
+        <>
+          {stackQuery && (
+            <style>{stackedWindowCss(stackScope, stackQuery)}</style>
+          )}
+          {children}
+        </>
+      ),
     },
     { ...props, style },
   );
