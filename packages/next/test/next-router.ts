@@ -60,6 +60,18 @@ export const subscribePathname = (listener: () => void) => {
 
 export const getPathname = () => pathname;
 
+/**
+ * Going back or forward in the history to `url`. In that order, like a
+ * browser: the URL changes and `popstate` fires before Next renders the new
+ * pathname.
+ */
+export function popTo(url: string) {
+  window.history.replaceState(null, "", url);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  pathname = url.split(/[?#]/)[0] ?? url;
+  for (const notify of listeners) notify();
+}
+
 /** Drops the visitor on a URL before mounting, as if they'd landed there. */
 export function setLocation(url: string) {
   navigate(url);
