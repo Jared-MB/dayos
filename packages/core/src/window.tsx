@@ -221,10 +221,24 @@ export function Window({ keepMounted = false, ...props }: WindowProps) {
     if (isWindowOpen) setHasBeenOpen(true);
   }, [isWindowOpen]);
 
+  // A window that closed before the desktop mounted was only ever the
+  // server's static frame: there's no frame on screen to play an exit from,
+  // and an exit that only reacts to changes would wait on `safeToRemove`
+  // forever. It goes at once, as if nothing had registered an exit.
+  const wasOpenOnDesktopRef = useRef(false);
+  if (desktopEl && isWindowOpen) wasOpenOnDesktopRef.current = true;
+  const skipsExit =
+    desktopEl !== null && !isWindowOpen && !wasOpenOnDesktopRef.current;
+  const isOnScreen = isRendered && !skipsExit;
+
+  useLayoutEffect(() => {
+    if (skipsExit) presence.safeToRemove();
+  }, [skipsExit, presence]);
+
   // A `closeWindow(id, { keepMounted: true })` keeps it for that one close,
   // the prop keeps it for every close. `isRendered` and not `isWindowOpen`:
   // a window playing its exit animation is closed but still on screen.
-  const shouldMount = isRendered || (hasBeenOpen && (keepMounted || isKept));
+  const shouldMount = isOnScreen || (hasBeenOpen && (keepMounted || isKept));
 
   if (!shouldMount) return null;
 
@@ -236,7 +250,7 @@ export function Window({ keepMounted = false, ...props }: WindowProps) {
   if (!desktopEl) {
     return (
       <WindowPresenceProvider value={presence}>
-        <StaticWindowFrame {...props} />
+        <StaticWindowFrame {...props} windowId={id} />
       </WindowPresenceProvider>
     );
   }
@@ -246,8 +260,8 @@ export function Window({ keepMounted = false, ...props }: WindowProps) {
       <WindowFrame
         {...props}
         desktopEl={desktopEl}
-        hidden={!isRendered}
-        isExiting={isRendered && !isWindowOpen}
+        hidden={!isOnScreen}
+        isExiting={isOnScreen && !isWindowOpen}
       />
     </WindowPresenceProvider>,
     desktopEl,
@@ -272,7 +286,8 @@ function StaticWindowFrame({
   defaultSize,
   defaultPosition,
   render,
-}: Omit<WindowProps, "keepMounted">) {
+  windowId,
+}: Omit<WindowProps, "keepMounted"> & { windowId: string }) {
   const titleId = useId();
 
   const frame = useMemo(
@@ -301,6 +316,9 @@ function StaticWindowFrame({
   return (
     <div
       data-window=""
+      // Which window this is, for CSS that has to pick one out before React
+      // runs: `@dayos/next` hides the home screen's window on a stacked phone.
+      data-window-id={windowId}
       className={className}
       style={{
         position: "absolute",
@@ -408,14 +426,14 @@ function WindowFrame({
   /** Closed, but still on screen while its exit animation plays. */
   isExiting: boolean;
 }) {
-  const { openWindows, focusWindow, setInteracting } = useDesktop();
+  const { openWindows, focusWindow, setInteracting, isStacked } = useDesktop();
   const { id, close } = useDesktopApp();
   const titleId = useId();
 
   // It only mounts on open, so the initial position is computed once with the
   // desktop's real measurements. `Rnd` ignores `default` after mount, which is
   // why there's no need to track desktop resizes here.
-  const [defaultRect] = useState<Rect>(() =>
+  const [freeRect] = useState<Rect>(() =>
     windowRect({
       desktopWidth: desktopEl.clientWidth,
       desktopHeight: desktopEl.clientHeight,
@@ -424,6 +442,12 @@ function WindowFrame({
       cascadeStep: Math.max(0, openWindows.indexOf(id)),
       cascadeOffset,
     }),
+  );
+
+  // Stacked, the window is born covering the desktop: starting at `freeRect`
+  // and growing a frame later would read as a jump.
+  const [defaultRect] = useState<Rect>(() =>
+    isStacked ? snapRect("full", desktopSize(desktopEl)) : freeRect,
   );
 
   const rndRef = useRef<Rnd>(null);
@@ -437,7 +461,9 @@ function WindowFrame({
   const applySnap = useCallback(
     (next: Snap | null, from?: Rect | null) => {
       const rnd = rndRef.current;
-      if (!rnd) return;
+      // A stacked window already covers the desktop, and freeing it would
+      // shrink it under the stack.
+      if (!rnd || isStacked) return;
 
       if (next === null) {
         if (snapped)
@@ -452,7 +478,7 @@ function WindowFrame({
       setSnapped({ snap: next, restoreRect });
       applyRect(rnd, snapRect(next, desktopSize(desktopEl)));
     },
-    [snapped, desktopEl],
+    [snapped, desktopEl, isStacked],
   );
 
   const snapTo = useCallback(
@@ -471,6 +497,8 @@ function WindowFrame({
   snapRef.current = snap;
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  const stackedRef = useRef(isStacked);
+  stackedRef.current = isStacked;
 
   // `bounds="parent"` only kicks in while dragging: without this, shrinking the
   // viewport leaves windows bigger than the desktop or out of sight.
@@ -481,6 +509,11 @@ function WindowFrame({
     // shown again instead.
     const rect = currentRect(rnd);
     if (!rnd || !rect || hiddenRef.current) return;
+
+    if (stackedRef.current) {
+      applyRect(rnd, snapRect("full", desktopSize(desktopEl)));
+      return;
+    }
 
     // A snapped window follows the desktop: half of it stays half of it.
     if (snapRef.current) {
@@ -504,6 +537,37 @@ function WindowFrame({
   useLayoutEffect(() => {
     if (!hidden) fitToDesktop();
   }, [hidden, fitToDesktop]);
+
+  // Where the window goes back to when the stack lets it go (a phone turned
+  // sideways, a window made wider): what it had before stacking, or the
+  // geometry it would have opened with if it was born stacked.
+  const unstackedRectRef = useRef(freeRect);
+  const wasStackedRef = useRef(isStacked);
+
+  useLayoutEffect(() => {
+    if (wasStackedRef.current === isStacked) return;
+    wasStackedRef.current = isStacked;
+
+    const rnd = rndRef.current;
+    if (!rnd) return;
+
+    if (isStacked) {
+      // A hidden (minimized) window measures 0x0: it keeps what it had.
+      if (!hiddenRef.current)
+        unstackedRectRef.current = currentRect(rnd) ?? unstackedRectRef.current;
+      fitToDesktop();
+      return;
+    }
+
+    // Straight to the geometry and not through `fitToDesktop`: that one reads
+    // the size back from the DOM, and `updateSize` hasn't reached it yet.
+    applyRect(
+      rnd,
+      snapRef.current
+        ? snapRect(snapRef.current, desktopSize(desktopEl))
+        : clampToDesktop(unstackedRectRef.current, desktopEl),
+    );
+  }, [isStacked, fitToDesktop, desktopEl]);
 
   // Dragging a snapped window frees it and hooks it to the cursor, keeping
   // the cursor over the same proportional point of the title bar.
@@ -624,8 +688,9 @@ function WindowFrame({
       default={defaultRect}
       minWidth={minWidth}
       minHeight={minHeight}
-      disableDragging={isExiting}
-      enableResizing={!isExiting}
+      disableDragging={isExiting || isStacked}
+      enableResizing={!isExiting && !isStacked}
+      data-window-id={id}
       style={{
         zIndex: lastZIndexRef.current,
         ...(hidden ? { display: "none" } : null),

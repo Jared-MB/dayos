@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Desktop, DesktopApp, useDesktopApp } from "./desktop";
+import { Desktop, DesktopApp, useDesktop, useDesktopApp } from "./desktop";
 import { Window, WindowContent, WindowName } from "./window";
 import { useWindowPresence, type WindowPresence } from "./window-presence";
 
@@ -169,6 +170,32 @@ describe("useWindowPresence", () => {
     act(() => controls.open());
     act(() => controls.close());
     act(() => presence.safeToRemove());
+
+    expect(dialog()).toBeNull();
+  });
+
+  // A window open on the first render is the server's static frame until the
+  // desktop mounts. Closed right then — a phone's home screen does it — there
+  // is nothing on screen to play an exit from, and an exit that only reacts to
+  // changes would never call `safeToRemove`: the window would stay mounted,
+  // closed and invisible, for good.
+  it("a window closed before the desktop mounts goes away without an exit", () => {
+    function CloseOnMount() {
+      const { closeWindow } = useDesktop();
+      useLayoutEffect(() => closeWindow("notes"), [closeWindow]);
+      return null;
+    }
+
+    render(
+      <Desktop defaultOpenWindows={["notes"]}>
+        <CloseOnMount />
+        <DesktopApp id="notes">
+          <Window render={<AnimatedBody />}>
+            <WindowName>Notes</WindowName>
+          </Window>
+        </DesktopApp>
+      </Desktop>,
+    );
 
     expect(dialog()).toBeNull();
   });
