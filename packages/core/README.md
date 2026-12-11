@@ -83,6 +83,16 @@ it can be a `motion.section`. `useWindowPresence()` gives it `isPresent` and
 driven from a dock. `DesktopApp` takes the same pair per window (`defaultOpen`,
 `open` + `onOpenChange`).
 
+## On a phone
+
+`stackBelow` stacks the windows below a viewport size, in px: each one covers
+the desktop and can't be dragged, resized or snapped. `{ width, height }` also
+stacks a phone held sideways. `useDesktop().isStacked` says whether it's on.
+
+```tsx
+<Desktop stackBelow={{ width: 768, height: 512 }}>
+```
+
 ## Server rendering
 
 A window that is open during the server render lands in the HTML with its

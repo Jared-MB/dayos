@@ -153,6 +153,21 @@ este comportamiento se puede cambiar con la prop `exitHref` de `RoutedDesktop`.
 
 Con esto, al cerrar todas las ventanas de la app, se redirige a `/welcome` en lugar de a `/`.
 
+### En un escritorio apilado
+
+Con `stackBelow`, `exitHref` es la pantalla de inicio y el historial es la pila
+de apps, como el gesto de volver del sistema en un teléfono:
+
+- Llegar a `exitHref` no abre nada, ni siquiera la ventana cuya ruta es esa.
+  Cualquier otra URL abre su ventana, así que un link compartido sigue llevando
+  a su app.
+- Volver cierra la app del frente y muestra la de abajo, o la pantalla de
+  inicio. Avanzar la vuelve a abrir.
+
+El gesto de volver solo tiene a dónde ir si abrir la app agregó una URL, así que
+en un escritorio apilado los íconos deberían ser links
+(`render={<Link href={href} />}`).
+
 ## Ventanas sin ruta
 
 No todas las apps tienen que estar enrutadas. Un `DesktopApp` con un id que no
